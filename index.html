@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Escáner de etiquetas 1.0</title>
+<title>Escáner de etiquetas 1.1</title>
 <style>
 :root{--bg:#14181c;--fg:#f2f4f5;--mut:#9aa5ad;--ac:#ffc933;--ok:#3ddc84;--line:#2b333a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -31,17 +31,20 @@ button,a.btn{font:inherit;font-weight:700;font-size:19px;border:0;border-radius:
 .h{padding:12px 0;border-bottom:1px solid var(--line)}.h a{color:var(--ac)}
 label{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--mut)}
 input[type=checkbox]{width:22px;height:22px}
-#dbg{position:fixed;left:0;right:0;bottom:0;max-height:30%;overflow:hidden;margin:0;padding:6px 10px;font-size:11px;line-height:1.25;background:#000b;color:#cfe;white-space:pre-wrap;display:none;pointer-events:none}
+#dbg{position:fixed;left:0;right:0;bottom:96px;max-height:30%;overflow:hidden;margin:0;padding:6px 10px;font-size:11px;line-height:1.25;background:#000b;color:#cfe;white-space:pre-wrap;display:none;pointer-events:none}
+#shotWrap{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px)}
+#shotWrap button:disabled{opacity:.6}
 #err{display:none;padding:30px 20px;text-align:center}
 @media (prefers-reduced-motion:reduce){#sheet{transition:none}}
 </style>
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
-<div id="top"><div id="status">Versión 1.0 · Cargando lector…</div><div style="display:flex;gap:8px"><button class="sec sm" id="bCam">Cámara</button><button class="sec sm" id="bHist">Historial</button></div></div>
+<div id="top"><div id="status">Versión 1.1 · Cargando lector…</div><div style="display:flex;gap:8px"><button class="sec sm" id="bCam">Cámara</button><button class="sec sm" id="bHist">Historial</button></div></div>
 <div id="guide"></div>
-<div id="hint">Apunta a la etiqueta del destinatario <br><small style="opacity:.75;font-weight:400">Versión 1.0</small></div>
+<div id="hint">Apunta a la etiqueta del destinatario <br><small style="opacity:.75;font-weight:400">Versión 1.1</small></div>
 
+<div id="shotWrap"><button class="pri" id="bShot" disabled>Leer dirección</button></div>
 <div id="sheet">
   <div class="f"><small>Destinatario</small><b id="rDest"></b></div>
   <div class="f"><small>Dirección</small><b id="rDir"></b></div>
@@ -201,7 +204,7 @@ function grab(){
   const s=Math.max(r.width/vw,r.height/vh);
   const ox=(vw*s-r.width)/2,oy=(vh*s-r.height)/2;
   const sx=(g.left-r.left+ox)/s,sy=(g.top-r.top+oy)/s,sw=g.width/s,sh=g.height/s;
-  const W=Math.min(1400,Math.round(sw)),H=Math.round(W*sh/sw);
+  const W=Math.min(2000,Math.round(sw*1.5)),H=Math.round(W*sh/sw);
   cv.width=W;cv.height=H;ctx.drawImage(video,sx,sy,sw,sh,0,0,W,H);
   const im=ctx.getImageData(0,0,W,H),d=im.data;
   for(let i=0;i<d.length;i+=4){let y=.299*d[i]+.587*d[i+1]+.114*d[i+2];y=(y-128)*1.4+128;y=y<0?0:y>255?255:y;d[i]=d[i+1]=d[i+2]=y}
@@ -210,32 +213,27 @@ function grab(){
 }
 const wipe=()=>{cv.width=1;cv.height=1};
 
-/* ---------- bucle de escaneo ---------- */
-async function tick(){
-  if(!scanning) return;
-  const c=grab();
-  if(!c){setTimeout(tick,300);return}
-  let res;
-  try{res=await worker.recognize(c)}catch(e){}
-  wipe(); // el cuadro se descarta
-  $('dbg').textContent=(res&&res.data?res.data.text:'')||'';
-  if(!scanning) return;
-  const d=res&&res.data;
-  if(!d||d.text.trim().length<15||d.confidence<50){
-    hits=0;cand=null;setStatus('Acercá un poco más la cámara');
-  }else{
-    const p=parse(d.text);
-    if(p.err){hits=0;cand=null;setStatus(p.err)}
-    else if(p.part){hits=0;cand=null;setStatus('Leyendo… mantén la etiqueta en el marco')}
-    else{
-      if(cand&&cand.sig===p.sig)hits++;else hits=1;
-      cand=p;
-      if(hits>=2){found(p);return}
-      setStatus('Confirmando lectura…');
+/* ---------- lectura con un toque (el cuadro nunca se guarda) ---------- */
+let busy=false;
+async function readNow(){
+  if(busy||!worker) return;
+  busy=true;$('bShot').disabled=true;$('bShot').textContent='Leyendo…';setStatus('Leyendo la etiqueta…');
+  $('dbg').style.display='none';
+  await focusOn();await new Promise(r=>setTimeout(r,350));
+  const c=grab();let hit=null,txt='',msg='';
+  if(c){
+    for(const psm of ['6','4','11']){
+      try{await worker.setParameters({tessedit_pageseg_mode:psm});const res=await worker.recognize(c);txt=res.data.text||'';
+        const p=parse(txt);if(p.ok){hit=p;break}if(p.err)msg=p.err}catch(e){}
     }
   }
-  setTimeout(tick,120);
+  wipe(); // el cuadro se descarta
+  busy=false;$('bShot').disabled=false;$('bShot').textContent='Leer dirección';
+  if(hit){found(hit);return}
+  $('dbg').textContent=txt||'(no se leyó texto)';$('dbg').style.display='block';
+  setStatus(msg||'No pude leer la dirección. Acercá un poco más la cámara y prueba de nuevo');
 }
+$('bShot').onclick=readNow;
 
 function found(p){
   scanning=false;
@@ -244,7 +242,7 @@ function found(p){
   lastUrl='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(p.query);
   $('rDest').textContent=p.name;$('rDir').textContent=p.dir;$('rCity').textContent=p.city;
   $('bMaps').href=lastUrl;$('link').textContent=lastUrl;
-  $('sheet').classList.add('show');setStatus('Dirección detectada');$('hint').style.visibility='hidden';
+  $('sheet').classList.add('show');$('shotWrap').style.display='none';$('dbg').style.display='none';setStatus('Dirección detectada');$('hint').style.visibility='hidden';
   if(localStorage.getItem('saveHist')==='1'){
     const h=JSON.parse(localStorage.getItem('hist')||'[]');
     h.unshift({n:p.name,d:p.dir,c:p.city,u:lastUrl});
@@ -252,8 +250,8 @@ function found(p){
   }
 }
 function again(){
-  $('sheet').classList.remove('show');$('guide').classList.remove('ok');$('hint').style.visibility='';
-  cand=null;hits=0;scanning=true;setStatus('Escaneando…');tick();
+  $('sheet').classList.remove('show');$('guide').classList.remove('ok');$('hint').style.visibility='';$('shotWrap').style.display='';
+  $('dbg').style.display='none';setStatus('Apunta y toca Leer dirección');
 }
 $('bAgain').onclick=again;
 $('bCopy').onclick=async()=>{
@@ -300,7 +298,7 @@ async function init(){
     worker=await Tesseract.createWorker('por');
     await worker.setParameters({tessedit_pageseg_mode:'6',user_defined_dpi:'300'});
   }catch(e){return fail('No se pudo cargar el lector de texto. Revisa tu conexión a internet (solo la primera vez).')}
-  scanning=true;setStatus('Escaneando…');tick();
+  setStatus('Apunta y toca Leer dirección');$('bShot').disabled=false;
 }
 init();
 if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
