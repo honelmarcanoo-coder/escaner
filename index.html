@@ -31,6 +31,7 @@ button,a.btn{font:inherit;font-weight:700;font-size:19px;border:0;border-radius:
 .h{padding:12px 0;border-bottom:1px solid var(--line)}.h a{color:var(--ac)}
 label{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--mut)}
 input[type=checkbox]{width:22px;height:22px}
+#dbg{position:fixed;left:0;right:0;bottom:0;max-height:30%;overflow:hidden;margin:0;padding:6px 10px;font-size:11px;line-height:1.25;background:#000b;color:#cfe;white-space:pre-wrap;display:none;pointer-events:none}
 #err{display:none;padding:30px 20px;text-align:center}
 @media (prefers-reduced-motion:reduce){#sheet{transition:none}}
 </style>
@@ -39,7 +40,7 @@ input[type=checkbox]{width:22px;height:22px}
 <video id="video" playsinline muted autoplay></video>
 <div id="top"><div id="status">Cargando lector…</div><div style="display:flex;gap:8px"><button class="sec sm" id="bCam">Cámara</button><button class="sec sm" id="bHist">Historial</button></div></div>
 <div id="guide"></div>
-<div id="hint">Apunta a la etiqueta del destinatario</div>
+<div id="hint">Apunta a la etiqueta del destinatario <small style="opacity:.6;font-weight:400">v3</small></div>
 
 <div id="sheet">
   <div class="f"><small>Destinatario</small><b id="rDest"></b></div>
@@ -64,6 +65,7 @@ input[type=checkbox]{width:22px;height:22px}
 </div>
 
 <div id="err"></div>
+<pre id="dbg"></pre>
 <canvas id="cv" hidden></canvas>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -75,6 +77,7 @@ let worker=null,scanning=false,cand=null,hits=0,lastUrl='';
 
 /* ---------- utilidades ---------- */
 const setStatus=t=>$('status').textContent=t;
+$('status').onclick=()=>{const d=$('dbg');d.style.display=d.style.display==='block'?'none':'block'};
 function beep(){try{const a=beep.a||(beep.a=new (window.AudioContext||window.webkitAudioContext)());a.resume();const o=a.createOscillator(),g=a.createGain();o.frequency.value=988;g.gain.value=.25;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.15)}catch(e){}}
 document.addEventListener('pointerdown',()=>{try{beep.a=beep.a||new (window.AudioContext||window.webkitAudioContext)();beep.a.resume()}catch(e){}},{once:true});
 const small=new Set(['de','da','do','das','dos','e']);
@@ -139,10 +142,21 @@ function parseFree(B){
   return {ok:true,sig:cep+sm[2],name,dir:[street].concat(comp,bairro?[bairro]:[]).join(', '),city:`${city} - ${uf}, ${cep}`,
           query:[street,bairro,city+' - '+uf,cep,'Brasil'].filter(Boolean).join(', ')};
 }
+function parseAnchor(L){
+  const tail=/,\s*([A-Za-zÀ-ÿ' .]{3,}?)\s*[,\-\/]?\s*([A-Za-z]{2})\s*[,\-]?\s*(\d{5}\s?[-–.]?\s?\d{3})\b/;
+  const kw=/\b(rua|avenida|av|travessa|alameda|estrada|rodovia|pra[cç]a|largo)\b/i;
+  let lc=-1;
+  for(let i=L.length-1;i>=0;i--) if(tail.test(L[i])){lc=i;break}
+  if(lc<0) return null;
+  let first=lc;
+  while(first>0&&lc-first<3){const prev=L[first-1];if(/-$/.test(prev)||/[,\d]/.test(prev)||kw.test(prev))first--;else break}
+  if(first<1) return null;
+  return parseFree([L[first-1]].concat(L.slice(first,lc+1)));
+}
 function parse(text){
   let L=text.split('\n').map(norm).filter(l=>l.length>2);
   const iD=L.findIndex(l=>/destin/i.test(l)), iR=L.findIndex(l=>/remet|emitente/i.test(l));
-  if(iD<0&&iR>=0) return {err:'Eso parece el remitente. Apunta al bloque del destinatario'};
+  if(iD<0){const r=parseAnchor(iR>=0?L.slice(0,iR):L);if(r)return r;if(iR>=0)return {err:'Eso parece el remitente. Apunta al bloque del destinatario'}}
   const start=iD>=0?iD:0;
   let end=L.length; if(iR>start) end=iR;
   let B=L.slice(start,end);
@@ -204,6 +218,7 @@ async function tick(){
   let res;
   try{res=await worker.recognize(c)}catch(e){}
   wipe(); // el cuadro se descarta
+  $('dbg').textContent=(res&&res.data?res.data.text:'')||'';
   if(!scanning) return;
   const d=res&&res.data;
   if(!d||d.text.trim().length<15||d.confidence<50){
