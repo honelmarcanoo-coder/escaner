@@ -37,7 +37,7 @@ input[type=checkbox]{width:22px;height:22px}
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
-<div id="top"><div id="status">Cargando lector…</div><button class="sec sm" id="bHist">Historial</button></div>
+<div id="top"><div id="status">Cargando lector…</div><div style="display:flex;gap:8px"><button class="sec sm" id="bCam">Cámara</button><button class="sec sm" id="bHist">Historial</button></div></div>
 <div id="guide"></div>
 <div id="hint">Apunta a la etiqueta del destinatario</div>
 
@@ -212,13 +212,22 @@ $('bClear').onclick=()=>{localStorage.removeItem('hist');renderHist()};
 
 /* ---------- arranque ---------- */
 function fail(msg){$('err').style.display='block';$('err').textContent=msg;setStatus('Error')}
+let stream=null,cams=[],di=0;
+async function focusOn(){try{const t=stream.getVideoTracks()[0],c=t.getCapabilities&&t.getCapabilities();if(c&&c.focusMode&&c.focusMode.includes('continuous'))await t.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}}
+async function openCam(id){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  const base={width:{ideal:1920},height:{ideal:1080}};
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:id?Object.assign({deviceId:{exact:id}},base):Object.assign({facingMode:{ideal:'environment'}},base)});
+  video.srcObject=stream;await video.play();await focusOn();
+}
+$('bCam').onclick=async()=>{if(!cams.length)return;di=(di+1)%cams.length;try{await openCam(cams[di].deviceId);setStatus('Cámara '+(di+1)+' de '+cams.length)}catch(e){setStatus('No se pudo cambiar de cámara')}};
+video.addEventListener('click',focusOn);
 async function init(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)
     return fail('Este navegador no permite usar la cámara. Abre la app desde una dirección https://.');
   try{
-    const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
-    video.srcObject=stream;await video.play();
-    try{await stream.getVideoTracks()[0].applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
+    await openCam();
+    try{const all=await navigator.mediaDevices.enumerateDevices();cams=all.filter(d=>d.kind==='videoinput'&&!/front|frontal|user|selfie/i.test(d.label));const cur=stream.getVideoTracks()[0].label;di=Math.max(0,cams.findIndex(d=>d.label===cur));if(cams.length<2)$('bCam').style.display='none'}catch(e){$('bCam').style.display='none'}
   }catch(e){return fail('No se pudo abrir la cámara. Permite el acceso a la cámara y recarga la página.')}
   try{
     worker=await Tesseract.createWorker('por');
