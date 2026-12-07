@@ -89,22 +89,47 @@ function fixStreet(s){
   if(/^(rua\s*)?(\d{1,2}\s*de\s*)?n?ovembro\b/i.test(s)) s='Rua 15 de Novembro '+s.replace(/^.*?ovembro/i,'').trim();
   return s;
 }
+function parseLabeled(B){
+  const t=B.join('\n'),g=rx=>{const m=t.match(rx);return m?norm(m[1]):''};
+  const cepm=g(/\bCEP\s*:?\s*([\d .\-–]{8,10})/i).match(CEP);
+  if(!cepm) return null;
+  const cep=cepm[1]+'-'+cepm[2];
+  let name=g(/Raz[aã]o\s*Social\s*:?\s*([^\n]+?)(?=\s+(?:End|Cidade|CPF|CNPJ)\b|\n|$)/i);
+  name=title(name.replace(/[^A-Za-zÀ-ÿ' .-]/g,'').trim());
+  if(name.length<3) return null;
+  const endl=g(/\bEnd\.?\s*:?\s*([^\n]+)/i);
+  if(!endl) return null;
+  const parts=endl.split(/\bBairro\b\s*:?/i);
+  let bairro=(parts[1]||'').replace(/\bCEP\b.*$/i,'').trim();
+  if(!bairro) bairro=g(/\bBairro\s*:?\s*([^\n]+?)(?=\s+CEP\b|\n|$)/i);
+  if(bairro) bairro=title(bairro.replace(/[^A-Za-zÀ-ÿ' .-]/g,'').trim());
+  const cm=g(/\bCidade\s*:?\s*([^\n]+?)(?=\s+(?:Bairro|CEP)\b|\n|$)/i).match(/^([A-Za-zÀ-ÿ'. ]{3,}?)\s*[-\/,]?\s*([A-Z]{2})\s*$/);
+  if(!cm) return null;
+  const city=title(norm(cm[1])),uf=cm[2];
+  const sm=fixStreet(parts[0].trim()).match(/^(.*?)[,\s]+(\d{1,5}|s\/n)\b(?!\s+de\b)\s*[-,]?\s*(.*)$/i);
+  if(!sm) return null;
+  const street=title(sm[1].replace(/,$/,'').trim())+', '+sm[2];
+  const comp=sm[3].trim()?[title(sm[3].trim())]:[];
+  return {ok:true,sig:cep+sm[2],name,dir:[street].concat(comp,bairro?[bairro]:[]).join(', '),city:`${city} - ${uf}, ${cep}`,
+          query:[street,bairro,city+' - '+uf,cep,'Brasil'].filter(Boolean).join(', ')};
+}
 function parse(text){
   let L=text.split('\n').map(norm).filter(l=>l.length>2);
-  const iD=L.findIndex(l=>/destin/i.test(l)), iR=L.findIndex(l=>/remet/i.test(l));
+  const iD=L.findIndex(l=>/destin/i.test(l)), iR=L.findIndex(l=>/remet|emitente/i.test(l));
   if(iD<0&&iR>=0) return {err:'Eso parece el remitente. Apunta al bloque del destinatario'};
   const start=iD>=0?iD:0;
   let end=L.length; if(iR>start) end=iR;
   let B=L.slice(start,end);
   if(iD>=0) B[0]=B[0].replace(/^.*destinat[aá]rio\s*:?/i,'').trim();
   B=B.filter(Boolean);
+  if(iD>=0&&/raz[aã]o|\bend\b|\bcidade\b/i.test(B.join(' '))){const r=parseLabeled(B);if(r)return r}
   const ic=B.findIndex(l=>CEP.test(l));
   if(ic<0) return {part:true};
   const m=B[ic].match(CEP), cep=m[1]+'-'+m[2];
   // ciudad - estado (misma línea del CEP o la siguiente)
-  const cityRx=/([A-Za-zÀ-ÿ'. ]{3,}?)\s*[-\/,]?\s*([A-Z]{2})\b/;
+  const cityRx=/^([A-Za-zÀ-ÿ'. ]{3,}?)\s*[-\/,]?\s*([A-Z]{2})\s*$/;
   let rest=B[ic].replace(CEP,' ').replace(/\bcep\b:?/i,'').trim();
-  let cm=rest.match(cityRx)||(B[ic+1]||'').match(cityRx);
+  let cm=rest.trim().match(cityRx)||(B[ic+1]||'').trim().match(cityRx);
   if(!cm) return {part:true};
   const city=title(norm(cm[1])), uf=cm[2];
   const pre=B.slice(0,ic);
@@ -113,7 +138,7 @@ function parse(text){
   const name=title(pre[0].replace(/[^A-Za-zÀ-ÿ' .-]/g,'').trim());
   if(name.length<3) return {part:true};
   let st=fixStreet(pre[si]), bairro='', comp=[];
-  const sm=st.match(/^(.*?)[,\s]+(\d{1,5}|s\/n)\b\s*[-,]?\s*(.*)$/i);
+  const sm=st.match(/^(.*?)[,\s]+(\d{1,5}|s\/n)\b(?!\s+de\b)\s*[-,]?\s*(.*)$/i);
   if(!sm) return {part:true};
   const num=sm[2];
   const street=title(sm[1].replace(/,$/,'').trim())+', '+num;
