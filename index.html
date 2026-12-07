@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14181c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Escáner de etiquetas</title>
+<style>
+:root{--bg:#14181c;--fg:#f2f4f5;--mut:#9aa5ad;--ac:#ffc933;--ok:#3ddc84;--line:#2b333a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#top{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px 10px;background:linear-gradient(#000c,#0000);display:flex;gap:10px;align-items:center;justify-content:space-between}
+#status{font-weight:600;font-size:17px;text-shadow:0 1px 3px #000}
+#guide{position:fixed;left:5%;right:5%;top:20%;height:36%;border:3px solid var(--ac);border-radius:14px;box-shadow:0 0 0 100vmax #0007;pointer-events:none;transition:border-color .2s}
+#guide.ok{border-color:var(--ok)}
+#hint{position:fixed;left:5%;right:5%;top:calc(20% + 36% + 12px);text-align:center;font-size:17px;font-weight:600;text-shadow:0 1px 4px #000}
+button,a.btn{font:inherit;font-weight:700;font-size:19px;border:0;border-radius:14px;padding:18px;min-height:60px;width:100%;display:block;text-align:center;text-decoration:none;cursor:pointer}
+.pri{background:var(--ac);color:#1b1500}.sec{background:#2b333a;color:var(--fg)}.dng{background:#3a2326;color:#ff9a9a}
+.sm{font-size:15px!important;padding:10px 14px!important;min-height:44px!important;width:auto!important}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:88%;overflow:auto;background:var(--bg);border-radius:20px 20px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom,0px) + 16px);box-shadow:0 -8px 30px #000a;transform:translateY(110%);transition:transform .25s}
+#sheet.show{transform:none}
+.f{margin:0 0 12px}.f small{display:block;color:var(--mut);font-size:13px}.f b{font-size:19px;font-weight:600;word-break:break-word}
+.row{display:grid;gap:10px;margin-top:14px}
+#link{font-size:12px;color:var(--mut);word-break:break-all;margin-top:10px}
+#histBox{position:fixed;inset:0;background:var(--bg);padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 16px;overflow:auto;display:none}
+#histBox.show{display:block}
+.h{padding:12px 0;border-bottom:1px solid var(--line)}.h a{color:var(--ac)}
+label{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--mut)}
+input[type=checkbox]{width:22px;height:22px}
+#err{display:none;padding:30px 20px;text-align:center}
+@media (prefers-reduced-motion:reduce){#sheet{transition:none}}
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<div id="top"><div id="status">Cargando lector…</div><button class="sec sm" id="bHist">Historial</button></div>
+<div id="guide"></div>
+<div id="hint">Apunta a la etiqueta del destinatario</div>
+
+<div id="sheet">
+  <div class="f"><small>Destinatario</small><b id="rDest"></b></div>
+  <div class="f"><small>Dirección</small><b id="rDir"></b></div>
+  <div class="f"><small>Ciudad</small><b id="rCity"></b></div>
+  <div class="row">
+    <a class="btn pri" id="bMaps" target="_blank" rel="noopener">Abrir en Maps</a>
+    <button class="sec" id="bCopy">Copiar link</button>
+    <button class="sec" id="bAgain">Escanear otra</button>
+  </div>
+  <div id="link"></div>
+</div>
+
+<div id="histBox">
+  <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px">
+    <h2 style="margin:0;font-size:22px">Historial</h2>
+    <button class="sec sm" id="bClose">Cerrar</button>
+  </div>
+  <label><input type="checkbox" id="chkHist"> Guardar direcciones (solo texto, sin imágenes)</label>
+  <div id="hList"></div>
+  <div class="row"><button class="dng" id="bClear">Borrar todo</button></div>
+</div>
+
+<div id="err"></div>
+<canvas id="cv" hidden></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const video=$('video'),cv=$('cv'),ctx=cv.getContext('2d',{willReadFrequently:true});
+let worker=null,scanning=false,cand=null,hits=0,lastUrl='';
+
+/* ---------- utilidades ---------- */
+const setStatus=t=>$('status').textContent=t;
+function beep(){try{const a=beep.a||(beep.a=new (window.AudioContext||window.webkitAudioContext)());a.resume();const o=a.createOscillator(),g=a.createGain();o.frequency.value=988;g.gain.value=.25;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.15)}catch(e){}}
+document.addEventListener('pointerdown',()=>{try{beep.a=beep.a||new (window.AudioContext||window.webkitAudioContext)();beep.a.resume()}catch(e){}},{once:true});
+const small=new Set(['de','da','do','das','dos','e']);
+const title=s=>s.toLowerCase().split(' ').map((w,i)=>(i&&small.has(w))?w:w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
+const norm=s=>s.replace(/[|_\[\]{}<>«»~`]/g,' ').replace(/\s+/g,' ').trim();
+
+/* ---------- parser del destinatario ---------- */
+const CEP=/(\d{5})\s?[-–.]?\s?(\d{3})\b/;
+function fixStreet(s){
+  s=s.replace(/^r\.?\s+/i,'Rua ').replace(/^av\.?\s+/i,'Avenida ').replace(/^tv\.?\s+/i,'Travessa ').replace(/^al\.?\s+/i,'Alameda ');
+  // "ovembro 2385" -> "Rua 15 de Novembro 2385"
+  if(/^(rua\s*)?(\d{1,2}\s*de\s*)?n?ovembro\b/i.test(s)) s='Rua 15 de Novembro '+s.replace(/^.*?ovembro/i,'').trim();
+  return s;
+}
+function parse(text){
+  let L=text.split('\n').map(norm).filter(l=>l.length>2);
+  const iD=L.findIndex(l=>/destin/i.test(l)), iR=L.findIndex(l=>/remet/i.test(l));
+  if(iD<0&&iR>=0) return {err:'Eso parece el remitente. Apunta al bloque del destinatario'};
+  const start=iD>=0?iD:0;
+  let end=L.length; if(iR>start) end=iR;
+  let B=L.slice(start,end);
+  if(iD>=0) B[0]=B[0].replace(/^.*destinat[aá]rio\s*:?/i,'').trim();
+  B=B.filter(Boolean);
+  const ic=B.findIndex(l=>CEP.test(l));
+  if(ic<0) return {part:true};
+  const m=B[ic].match(CEP), cep=m[1]+'-'+m[2];
+  // ciudad - estado (misma línea del CEP o la siguiente)
+  const cityRx=/([A-Za-zÀ-ÿ'. ]{3,}?)\s*[-\/,]?\s*([A-Z]{2})\b/;
+  let rest=B[ic].replace(CEP,' ').replace(/\bcep\b:?/i,'').trim();
+  let cm=rest.match(cityRx)||(B[ic+1]||'').match(cityRx);
+  if(!cm) return {part:true};
+  const city=title(norm(cm[1])), uf=cm[2];
+  const pre=B.slice(0,ic);
+  const si=pre.findIndex((l,i)=>/^(r\.?|rua|av\.?|avenida|tv\.?|travessa|al\.?|alameda|estrada|estr\.?|rodovia|rod\.?|pra[cç]a|largo|lg\.?)\s/i.test(l)||/ovembro/i.test(l)||/,\s*\d+/.test(l)||/\s\d{1,5}\s*$/.test(l));
+  if(si<1) return {part:true};
+  const name=title(pre[0].replace(/[^A-Za-zÀ-ÿ' .-]/g,'').trim());
+  if(name.length<3) return {part:true};
+  let st=fixStreet(pre[si]), bairro='', comp=[];
+  const sm=st.match(/^(.*?)[,\s]+(\d{1,5}|s\/n)\b\s*[-,]?\s*(.*)$/i);
+  if(!sm) return {part:true};
+  const num=sm[2];
+  const street=title(sm[1].replace(/,$/,'').trim())+', '+num;
+  const extra=[sm[3]].concat(pre.slice(si+1)).map(norm).filter(Boolean);
+  extra.forEach((l,i)=>{
+    const last=i===extra.length-1;
+    if(last&&!/casa|apto|apt|bloco|frente|condom|sala|fundos|loja/i.test(l)&&!bairro) bairro=title(l);
+    else comp.push(title(l));
+  });
+  const dirParts=[street].concat(comp,bairro?[bairro]:[]);
+  return {ok:true,sig:cep+num,name,dir:dirParts.join(', '),city:`${city} - ${uf}, ${cep}`,
+          query:[street,bairro,city+' - '+uf,cep,'Brasil'].filter(Boolean).join(', ')};
+}
+
+/* ---------- captura de cuadro (nunca se guarda) ---------- */
+function grab(){
+  const vw=video.videoWidth,vh=video.videoHeight; if(!vw) return null;
+  const r=video.getBoundingClientRect(),g=$('guide').getBoundingClientRect();
+  const s=Math.max(r.width/vw,r.height/vh);
+  const ox=(vw*s-r.width)/2,oy=(vh*s-r.height)/2;
+  const sx=(g.left-r.left+ox)/s,sy=(g.top-r.top+oy)/s,sw=g.width/s,sh=g.height/s;
+  const W=Math.min(1400,Math.round(sw)),H=Math.round(W*sh/sw);
+  cv.width=W;cv.height=H;ctx.drawImage(video,sx,sy,sw,sh,0,0,W,H);
+  const im=ctx.getImageData(0,0,W,H),d=im.data;
+  for(let i=0;i<d.length;i+=4){let y=.299*d[i]+.587*d[i+1]+.114*d[i+2];y=(y-128)*1.4+128;y=y<0?0:y>255?255:y;d[i]=d[i+1]=d[i+2]=y}
+  ctx.putImageData(im,0,0);
+  return cv;
+}
+const wipe=()=>{cv.width=1;cv.height=1};
+
+/* ---------- bucle de escaneo ---------- */
+async function tick(){
+  if(!scanning) return;
+  const c=grab();
+  if(!c){setTimeout(tick,300);return}
+  let res;
+  try{res=await worker.recognize(c)}catch(e){}
+  wipe(); // el cuadro se descarta
+  if(!scanning) return;
+  const d=res&&res.data;
+  if(!d||d.text.trim().length<15||d.confidence<50){
+    hits=0;cand=null;setStatus('Acercá un poco más la cámara');
+  }else{
+    const p=parse(d.text);
+    if(p.err){hits=0;cand=null;setStatus(p.err)}
+    else if(p.part){hits=0;cand=null;setStatus('Leyendo… mantén la etiqueta en el marco')}
+    else{
+      if(cand&&cand.sig===p.sig)hits++;else hits=1;
+      cand=p;
+      if(hits>=2){found(p);return}
+      setStatus('Confirmando lectura…');
+    }
+  }
+  setTimeout(tick,120);
+}
+
+function found(p){
+  scanning=false;
+  navigator.vibrate&&navigator.vibrate(200);beep();
+  $('guide').classList.add('ok');
+  lastUrl='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(p.query);
+  $('rDest').textContent=p.name;$('rDir').textContent=p.dir;$('rCity').textContent=p.city;
+  $('bMaps').href=lastUrl;$('link').textContent=lastUrl;
+  $('sheet').classList.add('show');setStatus('Dirección detectada');$('hint').style.visibility='hidden';
+  if(localStorage.getItem('saveHist')==='1'){
+    const h=JSON.parse(localStorage.getItem('hist')||'[]');
+    h.unshift({n:p.name,d:p.dir,c:p.city,u:lastUrl});
+    localStorage.setItem('hist',JSON.stringify(h.slice(0,50)));
+  }
+}
+function again(){
+  $('sheet').classList.remove('show');$('guide').classList.remove('ok');$('hint').style.visibility='';
+  cand=null;hits=0;scanning=true;setStatus('Escaneando…');tick();
+}
+$('bAgain').onclick=again;
+$('bCopy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(lastUrl)}catch(e){const t=document.createElement('textarea');t.value=lastUrl;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()}
+  $('bCopy').textContent='¡Link copiado!';setTimeout(()=>$('bCopy').textContent='Copiar link',1500);
+};
+
+/* ---------- historial (solo texto) ---------- */
+function renderHist(){
+  const h=JSON.parse(localStorage.getItem('hist')||'[]'),box=$('hList');box.textContent='';
+  if(!h.length){box.innerHTML='<p style="color:var(--mut)">Sin direcciones guardadas.</p>';return}
+  h.forEach(x=>{const e=document.createElement('div');e.className='h';
+    const b=document.createElement('b');b.textContent=x.n;
+    const p=document.createElement('div');p.textContent=x.d+' · '+x.c;
+    const a=document.createElement('a');a.href=x.u;a.target='_blank';a.rel='noopener';a.textContent='Abrir en Maps';
+    e.append(b,p,a);box.appendChild(e)});
+}
+$('chkHist').checked=localStorage.getItem('saveHist')==='1';
+$('chkHist').onchange=e=>localStorage.setItem('saveHist',e.target.checked?'1':'0');
+$('bHist').onclick=()=>{renderHist();$('histBox').classList.add('show')};
+$('bClose').onclick=()=>$('histBox').classList.remove('show');
+$('bClear').onclick=()=>{localStorage.removeItem('hist');renderHist()};
+
+/* ---------- arranque ---------- */
+function fail(msg){$('err').style.display='block';$('err').textContent=msg;setStatus('Error')}
+async function init(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)
+    return fail('Este navegador no permite usar la cámara. Abre la app desde una dirección https://.');
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    video.srcObject=stream;await video.play();
+    try{await stream.getVideoTracks()[0].applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
+  }catch(e){return fail('No se pudo abrir la cámara. Permite el acceso a la cámara y recarga la página.')}
+  try{
+    worker=await Tesseract.createWorker('por');
+    await worker.setParameters({tessedit_pageseg_mode:'6',user_defined_dpi:'300'});
+  }catch(e){return fail('No se pudo cargar el lector de texto. Revisa tu conexión a internet (solo la primera vez).')}
+  scanning=true;setStatus('Escaneando…');tick();
+}
+init();
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+})();
+</script>
+</body>
+</html>
