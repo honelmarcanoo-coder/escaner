@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Escáner de etiquetas 1.1</title>
+<title>Escáner de etiquetas 1.2</title>
 <style>
 :root{--bg:#14181c;--fg:#f2f4f5;--mut:#9aa5ad;--ac:#ffc933;--ok:#3ddc84;--line:#2b333a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -31,7 +31,7 @@ button,a.btn{font:inherit;font-weight:700;font-size:19px;border:0;border-radius:
 .h{padding:12px 0;border-bottom:1px solid var(--line)}.h a{color:var(--ac)}
 label{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--mut)}
 input[type=checkbox]{width:22px;height:22px}
-#dbg{position:fixed;left:0;right:0;bottom:96px;max-height:30%;overflow:hidden;margin:0;padding:6px 10px;font-size:11px;line-height:1.25;background:#000b;color:#cfe;white-space:pre-wrap;display:none;pointer-events:none}
+#dbg{position:fixed;left:0;right:0;bottom:96px;max-height:42%;overflow:hidden;margin:0;padding:6px 10px;font-size:10px;line-height:1.25;background:#000b;color:#cfe;white-space:pre-wrap;display:none;pointer-events:none}
 #shotWrap{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px)}
 #shotWrap button:disabled{opacity:.6}
 #err{display:none;padding:30px 20px;text-align:center}
@@ -40,9 +40,9 @@ input[type=checkbox]{width:22px;height:22px}
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
-<div id="top"><div id="status">Versión 1.1 · Cargando lector…</div><div style="display:flex;gap:8px"><button class="sec sm" id="bCam">Cámara</button><button class="sec sm" id="bHist">Historial</button></div></div>
+<div id="top"><div id="status">Versión 1.2 · Cargando lector…</div><div style="display:flex;gap:8px"><button class="sec sm" id="bCam">Cámara</button><button class="sec sm" id="bHist">Historial</button></div></div>
 <div id="guide"></div>
-<div id="hint">Apunta a la etiqueta del destinatario <br><small style="opacity:.75;font-weight:400">Versión 1.1</small></div>
+<div id="hint">Apunta a la etiqueta del destinatario <br><small style="opacity:.75;font-weight:400">Versión 1.2</small></div>
 
 <div id="shotWrap"><button class="pri" id="bShot" disabled>Leer dirección</button></div>
 <div id="sheet">
@@ -128,17 +128,25 @@ function parseFree(B){
   if(txt.slice(cm.index+cm[0].length).replace(/[\s,.-]/g,'')) return null; // el CEP debe ir al final
   const cep=cm[1]+'-'+cm[2];
   txt=txt.slice(0,cm.index).replace(/[,\s-]+$/,'');
-  const m=txt.match(/[,;]\s*([A-Za-zÀ-ÿ' .]{3,}?)\s*[,\-\/]?\s*([A-Za-z]{2})\s*$/);
+  const m=txt.match(/(?:[,;]\s*|\s+)([A-Za-zÀ-ÿ' .]{3,}?)\s*[,\-\/]?\s*([A-Za-z]{2})\s*$/);
   if(!m) return null;
   const city=title(norm(m[1])),uf=m[2].toUpperCase();
   const head=txt.slice(0,m.index);
+  const isComp=l=>/casa|apto|apt|bloco|frente|condom|sala|fundos|loja|ao lado|pr[oó]ximo/i.test(l);
   const idx=head.search(/\b(rua|avenida|av|travessa|alameda|estrada|rodovia|pra[cç]a|largo)\b/i);
-  if(idx<0) return null;
+  if(idx<0){ // sin 'Rua': se muestra lo leído, sin inventar
+    const its=head.split(',').map(norm).filter(x=>x.length>1);
+    const addr=its.filter(x=>!isComp(x)).join(' ').replace(/\bBairro\b\s*:?\s*/i,'').trim();
+    const nm=addr.match(/(\d{1,5})\s*$/);
+    if(!nm||addr.length<5) return null;
+    const st=title(addr);
+    return {ok:true,sig:cep+nm[1],name,dir:[st].concat(its.filter(isComp).map(title)).join(', '),city:`${city} - ${uf}, ${cep}`,
+            query:[st,city+' - '+uf,cep,'Brasil'].join(', ')};
+  }
   const sm=fixStreet(head.slice(idx).trim()).match(/^(.*?)[,\s]+(\d{1,5}|s\/n)\b(?!\s+de\b)\s*[-,]?\s*(.*)$/i);
   if(!sm) return null;
   const street=title(sm[1].replace(/,$/,'').trim())+', '+sm[2];
   const items=head.slice(0,idx).split(',').concat(sm[3].split(',')).map(norm).filter(x=>x.length>1);
-  const isComp=l=>/casa|apto|apt|bloco|frente|condom|sala|fundos|loja|ao lado|pr[oó]ximo/i.test(l);
   let bairro='';
   for(let i=items.length-1;i>=0;i--) if(!isComp(items[i])){bairro=title(items[i]);items.splice(i,1);break}
   const comp=items.map(title);
@@ -146,24 +154,24 @@ function parseFree(B){
           query:[street,bairro,city+' - '+uf,cep,'Brasil'].filter(Boolean).join(', ')};
 }
 function parseAnchor(L){
-  const tail=/,\s*([A-Za-zÀ-ÿ' .]{3,}?)\s*[,\-\/]?\s*([A-Za-z]{2})\s*[,\-]?\s*(\d{5}\s?[-–.]?\s?\d{3})\b/;
+  const tail=/(?:^|[\s,])[A-Z]{2}\s*[,\-]?\s*\d{5}\s?[-–.]?\s?\d{3}\b/;
   const kw=/\b(rua|avenida|av|travessa|alameda|estrada|rodovia|pra[cç]a|largo)\b/i;
   let lc=-1;
   for(let i=L.length-1;i>=0;i--) if(tail.test(L[i])){lc=i;break}
   if(lc<0) return null;
   let first=lc;
-  while(first>0&&lc-first<3){const prev=L[first-1];if(/-$/.test(prev)||/[,\d]/.test(prev)||kw.test(prev))first--;else break}
+  while(first>0&&lc-first<4){const prev=L[first-1];if(/-$/.test(prev)||/[,\d]/.test(prev)||kw.test(prev))first--;else break}
   if(first<1) return null;
   return parseFree([L[first-1]].concat(L.slice(first,lc+1)));
 }
 function parse(text){
   let L=text.split('\n').map(norm).filter(l=>l.length>2);
-  const iD=L.findIndex(l=>/destin/i.test(l)), iR=L.findIndex(l=>/remet|emitente/i.test(l));
+  const iD=L.findIndex(l=>/stinat/i.test(l)), iR=L.findIndex(l=>/remet|emete|emitente/i.test(l));
   if(iD<0){const r=parseAnchor(iR>=0?L.slice(0,iR):L);if(r)return r;if(iR>=0)return {err:'Eso parece el remitente. Apunta al bloque del destinatario'}}
   const start=iD>=0?iD:0;
   let end=L.length; if(iR>start) end=iR;
   let B=L.slice(start,end);
-  if(iD>=0) B[0]=B[0].replace(/^.*destinat[aá]rio\s*:?/i,'').trim();
+  if(iD>=0) B[0]=B[0].replace(/^.*stinat\S*\s*:?/i,'').trim();
   B=B.filter(Boolean);
   if(iD>=0&&/raz[aã]o|\bend\b|\bcidade\b/i.test(B.join(' '))){const r=parseLabeled(B);if(r)return r}
   if(iD>=0){const r=parseFree(B);if(r)return r}
@@ -220,17 +228,17 @@ async function readNow(){
   busy=true;$('bShot').disabled=true;$('bShot').textContent='Leyendo…';setStatus('Leyendo la etiqueta…');
   $('dbg').style.display='none';
   await focusOn();await new Promise(r=>setTimeout(r,350));
-  const c=grab();let hit=null,txt='',msg='';
+  const c=grab();let hit=null,txt='',msg='',firstTxt='';
   if(c){
     for(const psm of ['6','4','11']){
-      try{await worker.setParameters({tessedit_pageseg_mode:psm});const res=await worker.recognize(c);txt=res.data.text||'';
+      try{await worker.setParameters({tessedit_pageseg_mode:psm});const res=await worker.recognize(c);txt=res.data.text||'';if(!firstTxt)firstTxt=txt;
         const p=parse(txt);if(p.ok){hit=p;break}if(p.err)msg=p.err}catch(e){}
     }
   }
   wipe(); // el cuadro se descarta
   busy=false;$('bShot').disabled=false;$('bShot').textContent='Leer dirección';
   if(hit){found(hit);return}
-  $('dbg').textContent=txt||'(no se leyó texto)';$('dbg').style.display='block';
+  $('dbg').textContent=(firstTxt||'(no se leyó texto)').replace(/\n\s*\n/g,'\n');$('dbg').style.display='block';
   setStatus(msg||'No pude leer la dirección. Acercá un poco más la cámara y prueba de nuevo');
 }
 $('bShot').onclick=readNow;
